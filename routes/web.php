@@ -1,10 +1,10 @@
 <?php
 
 use App\Http\Controllers\ClientController;
-use App\Http\Controllers\DocumentController;
 use App\Http\Controllers\DashboardController;
-use App\Http\Controllers\ProfileController;
+use App\Http\Controllers\DocumentController;
 use App\Http\Controllers\ProductController;
+use App\Http\Controllers\ProfileController;
 use Illuminate\Support\Facades\Route;
 
 Route::get('/', function () {
@@ -26,15 +26,10 @@ Route::middleware('auth')->group(function () {
     Route::post('/clients/import', [ClientController::class, 'import'])->name('clients.import');
     Route::resource('clients', ClientController::class);
 
-    Route::resource('documents', DocumentController::class);
-
-    // Routes pour les Produits
     Route::post('/products/import', [ProductController::class, 'import'])->name('products.import');
     Route::resource('products', ProductController::class);
 
-    Route::post('/documents/{id}/duplicate', [App\Http\Controllers\DocumentController::class, 'duplicate'])->name('documents.duplicate');
-
-    // Routes pour le pdf
+    Route::post('/documents/{id}/duplicate', [DocumentController::class, 'duplicate'])->name('documents.duplicate');
     Route::get('/documents/{id}/download', [DocumentController::class, 'download'])->name('documents.download');
     Route::resource('documents', DocumentController::class);
 });

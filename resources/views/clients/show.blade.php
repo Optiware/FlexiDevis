@@ -105,7 +105,7 @@
                     <div class="bg-white overflow-hidden shadow-sm sm:rounded-lg border border-gray-100">
                         <div class="px-6 py-4 border-b border-gray-100 flex justify-between items-center">
                             <h3 class="font-bold text-gray-800">Historique des documents</h3>
-                            <a href="{{ route('documents.create', ['type' => 'Devis']) }}?client_id={{$client->id_client}}" class="text-xs bg-blue-50 text-blue-600 px-3 py-1 rounded-full hover:bg-blue-100 transition font-medium">
+                            <a href="{{ route('documents.create', ['type' => 'Devis', 'client_id' => $client->id_client]) }}" class="text-xs bg-blue-50 text-blue-600 px-3 py-1 rounded-full hover:bg-blue-100 transition font-medium">
                                 + Créer un document
                             </a>
                         </div>

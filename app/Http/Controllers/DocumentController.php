@@ -25,7 +25,10 @@ class DocumentController extends Controller
             $query->where('id_client', $request->client_id);
         }
 
-        $documents = $query->orderBy('created_at', 'desc')->get();
+        // Pagination en conservant le filtre client_id dans les liens de pages.
+        $documents = $query->orderBy('created_at', 'desc')
+            ->paginate(15)
+            ->withQueryString();
 
         $clients = Client::where('id_utilisateur', auth()->id())
             ->orderBy('raison_sociale')

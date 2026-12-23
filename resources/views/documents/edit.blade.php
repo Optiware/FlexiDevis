@@ -1,19 +1,41 @@
 <x-app-layout>
     @php
-        $lignesJson = $document->lignes->map(function($ligne) {
+        $lignesDuDocument = $document->lignes->map(function ($ligne) {
             return [
                 'description' => $ligne->description,
                 'quantite' => $ligne->quantite,
-                'prix' => $ligne->prix_unitaire,
-                'remise' => $ligne->remise_percent ?? 0,
-                'tva' => $ligne->taux_tva
+                'prix_unitaire' => $ligne->prix_unitaire,
+                'remise_percent' => $ligne->remise_percent ?? 0,
+                'tva' => $ligne->taux_tva,
             ];
-        });
+        })->all();
+
+        $lignesInitiales = collect(old('lignes', $lignesDuDocument))
+            ->values()
+            ->map(fn ($ligne) => [
+                'description' => $ligne['description'] ?? '',
+                'quantite' => $ligne['quantite'] ?? 1,
+                'prix' => $ligne['prix_unitaire'] ?? 0,
+                'remise' => $ligne['remise_percent'] ?? 0,
+                'tva' => $ligne['tva'] ?? 20,
+            ])->all();
+
+        $etatInitial = [
+            'template' => old('design_template', $document->design_template ?: 'classic'),
+            'selectedClient' => (string) old('id_client', $document->id_client ?? ''),
+            'dateEmission' => old('date_emission', $document->date_emission?->format('Y-m-d') ?? ''),
+            'dateEcheance' => old('date_echeance', $document->date_echeance?->format('Y-m-d') ?? ''),
+            'notes' => old('notes', $document->notes ?? ''),
+            'remiseGlobale' => old('remise_globale', $document->remise_globale ?? 0),
+            'items' => count($lignesInitiales) > 0 ? $lignesInitiales : [
+                ['description' => 'Service initial', 'quantite' => 1, 'prix' => 0, 'tva' => 20, 'remise' => 0],
+            ],
+        ];
 
         $logoUrl = $document->logo_path ? asset('storage/' . $document->logo_path) : null;
     @endphp
 
-    <div x-data="documentEditor({{ json_encode($clients) }}, {{ json_encode($document) }}, {{ $lignesJson }}, '{{ $logoUrl }}')"
+    <div x-data="documentEditor(@js($clients), @js($etatInitial), @js($logoUrl))"
          class="flex flex-col lg:flex-row h-[calc(100vh-65px)]">
 
         <div class="w-full lg:w-5/12 h-full overflow-y-auto bg-white border-r border-gray-200 shadow-[4px_0_24px_rgba(0,0,0,0.02)] z-10">
@@ -23,6 +45,17 @@
                 @method('PUT')
 
                 <input type="hidden" name="numero" value="{{ $document->numero }}">
+
+                @if($errors->any())
+                    <div class="mb-4 rounded-lg border-l-4 border-red-500 bg-red-50 p-3 text-xs text-red-700" role="alert">
+                        <p class="font-bold mb-1">Veuillez corriger les erreurs suivantes :</p>
+                        <ul class="list-disc list-inside space-y-0.5">
+                            @foreach($errors->all() as $erreur)
+                                <li>{{ $erreur }}</li>
+                            @endforeach
+                        </ul>
+                    </div>
+                @endif
 
                 <div class="flex justify-between items-center mb-6 sticky top-0 bg-white z-20 pb-4 border-b border-gray-50 pt-2">
                     <h1 class="text-xl font-bold text-gray-800 flex items-center gap-2">
@@ -381,20 +414,16 @@
     </div>
 
     <script>
-        function documentEditor(clientRecus, documentData, lignesExistantes, logoUrlExistante){
+        function documentEditor(clientRecus, etatInitial, logoUrlExistante){
             return {
                 clients : clientRecus,
-                template: documentData.design_template || 'classic',
-                selectedClient: documentData.id_client || '',
-                dateEmission: documentData.date_emission ? documentData.date_emission.substring(0, 10) : '',
-                dateEcheance: documentData.date_echeance ? documentData.date_echeance.substring(0, 10) : '',
-                notes: documentData.notes || '',
-                remiseGlobale: documentData.remise_globale || 0,
-
-                items: lignesExistantes.length > 0 ? lignesExistantes : [
-                    { description: 'Service initial', quantite: 1, prix: 0, tva: 20, remise: 0 }
-                ],
-
+                template: etatInitial.template,
+                selectedClient: etatInitial.selectedClient,
+                dateEmission: etatInitial.dateEmission,
+                dateEcheance: etatInitial.dateEcheance,
+                notes: etatInitial.notes,
+                remiseGlobale: etatInitial.remiseGlobale,
+                items: etatInitial.items,
                 logoPreview: logoUrlExistante || null,
                 dragover: false,
 

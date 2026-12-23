@@ -1,6 +1,34 @@
 <x-app-layout>
-    {{-- On passe les clients ET les produits au JS --}}
-    <div x-data="documentEditor({{ json_encode($clients) }}, {{ json_encode($products) }})" class="flex flex-col lg:flex-row h-[calc(100vh-65px)]">
+    @php
+        // Restaure la saisie après une erreur de validation (et pré-sélectionne client_id si fourni dans l'URL).
+        $lignesInitiales = collect(old('lignes', [[
+            'product_id' => '',
+            'description' => 'Service initial',
+            'quantite' => 1,
+            'prix_unitaire' => 0,
+            'tva' => 20,
+            'remise_percent' => 0,
+        ]]))->values()->map(fn ($ligne) => [
+            'product_id' => $ligne['product_id'] ?? '',
+            'description' => $ligne['description'] ?? '',
+            'quantite' => $ligne['quantite'] ?? 1,
+            'prix' => $ligne['prix_unitaire'] ?? 0,
+            'tva' => $ligne['tva'] ?? 20,
+            'remise' => $ligne['remise_percent'] ?? 0,
+        ])->all();
+
+        $etatInitial = [
+            'template' => old('design_template', 'classic'),
+            'selectedClient' => (string) old('id_client', request('client_id', '')),
+            'dateEmission' => old('date_emission', now()->format('Y-m-d')),
+            'dateEcheance' => old('date_echeance', ''),
+            'notes' => old('notes', ''),
+            'remiseGlobale' => old('remise_globale', 0),
+            'items' => $lignesInitiales,
+        ];
+    @endphp
+
+    <div x-data="documentEditor(@js($clients), @js($products), @js($etatInitial))" class="flex flex-col lg:flex-row h-[calc(100vh-65px)]">
 
         <div class="w-full lg:w-5/12 h-full overflow-y-auto bg-white border-r border-gray-200 shadow-[4px_0_24px_rgba(0,0,0,0.02)] z-10">
 
@@ -8,6 +36,17 @@
                 @csrf
 
                 <input type="hidden" name="numero" value="{{ $prochainNumero }}">
+
+                @if($errors->any())
+                    <div class="mb-4 rounded-lg border-l-4 border-red-500 bg-red-50 p-3 text-xs text-red-700" role="alert">
+                        <p class="font-bold mb-1">Veuillez corriger les erreurs suivantes :</p>
+                        <ul class="list-disc list-inside space-y-0.5">
+                            @foreach($errors->all() as $erreur)
+                                <li>{{ $erreur }}</li>
+                            @endforeach
+                        </ul>
+                    </div>
+                @endif
 
                 <div class="flex justify-between items-center mb-6 sticky top-0 bg-white z-20 pb-4 border-b border-gray-50 pt-2">
                     <h1 class="text-xl font-bold text-gray-800 flex items-center gap-2">
@@ -103,7 +142,7 @@
                     <div class="grid grid-cols-2 gap-4">
                         <div>
                             <label class="block text-xs font-bold text-gray-700 mb-1">Date d'émission</label>
-                            <input type="date" name="date_emission" x-model="dateEmission" class="w-full rounded-lg border-gray-300 text-sm focus:border-blue-500 focus:ring-blue-500">
+                            <input type="date" name="date_emission" x-model="dateEmission" required class="w-full rounded-lg border-gray-300 text-sm focus:border-blue-500 focus:ring-blue-500">
                         </div>
                         <div>
                             <label class="block text-xs font-bold text-gray-700 mb-1">Date d'échéance</label>
@@ -139,6 +178,15 @@
                                         </select>
                                     </div>
 
+                                    <div class="mb-2">
+                                        <input
+                                            type="text"
+                                            x-model="item.description"
+                                            placeholder="Description de la prestation"
+                                            class="w-full text-sm border-0 border-b border-gray-100 p-0 pb-1 focus:ring-0 placeholder-gray-400 font-medium text-gray-800"
+                                        >
+                                    </div>
+
                                     <div class="grid grid-cols-12 gap-2">
                                         <div class="col-span-2">
                                             <label class="text-[10px] text-gray-400 block">Qté</label>
@@ -153,7 +201,6 @@
                                             <label class="text-[10px] text-gray-400 block">Prix</label>
                                             <input x-model="item.prix" type="number" step="0.01" class="w-full text-xs border-gray-200 rounded p-1 text-right bg-gray-50">
                                         </div>
-
 
                                         <div class="col-span-2">
                                             <label class="text-[10px] text-gray-400 block">Remise %</label>
@@ -176,12 +223,11 @@
                                         </div>
                                     </div>
 
+                                    <input type="hidden" :name="'lignes['+index+'][product_id]'" :value="item.product_id">
                                     <input type="hidden" :name="'lignes['+index+'][description]'" :value="item.description">
                                     <input type="hidden" :name="'lignes['+index+'][quantite]'" :value="item.quantite">
                                     <input type="hidden" :name="'lignes['+index+'][prix_unitaire]'" :value="item.prix">
                                     <input type="hidden" :name="'lignes['+index+'][tva]'" :value="item.tva">
-
-
                                     <input type="hidden" :name="'lignes['+index+'][remise_percent]'" :value="item.remise">
                                 </div>
                             </template>
@@ -245,9 +291,11 @@
                                 </div>
                             </template>
                             <div :class="{'text-gray-500': template === 'classic'}">
-                                <p class="font-bold">{{ Auth::user()->name }}</p>
-                                <p class="text-sm">12 Avenue du Code</p>
-                                <p class="text-sm">69000 Lyon, France</p>
+                                <p class="font-bold">{{ Auth::user()->raison_sociale ?? Auth::user()->name }}</p>
+                                <p class="text-sm">{{ Auth::user()->adresse }}</p>
+                                <p class="text-sm">{{ Auth::user()->code_postal }} {{ Auth::user()->ville }}</p>
+                                <p class="text-sm">{{ Auth::user()->email }}</p>
+                                <p class="text-sm">{{ Auth::user()->telephone }}</p>
                             </div>
                         </div>
                         <div class="text-right">
@@ -296,11 +344,11 @@
                             <template x-for="item in items">
                                 <tr class="border-b border-gray-100 last:border-0">
                                     <td class="py-4 px-4 text-sm font-medium text-gray-900"
-                                        x-text="products.find(p => p.id_produit == item.product_id)?.designation || item.description || '...'">
+                                        x-text="item.description || products.find(p => p.id_produit == item.product_id)?.designation || '...'">
                                     </td>
                                     <td class="py-4 px-4 text-sm text-right" x-text="item.quantite"></td>
-                                    <td class="py-4 px-4 text-sm text-right" x-text="parseFloat(item.prix).toFixed(2) + ' €'"></td>
-                                    <td class="py-4 px-4 text-sm text-right font-bold text-gray-900" x-text="((item.quantite * item.prix) - ((item.quantite * item.prix) * (Number(item.remise) / 100))).toFixed(2) + ' €'"></td>
+                                    <td class="py-4 px-4 text-sm text-right" x-text="parseFloat(item.prix || 0).toFixed(2) + ' €'"></td>
+                                    <td class="py-4 px-4 text-sm text-right font-bold text-gray-900" x-text="ligneHT(item).toFixed(2) + ' €'"></td>
                                 </tr>
                             </template>
                             </tbody>
@@ -350,19 +398,17 @@
     </div>
 
     <script>
-        function documentEditor(clientRecus, productsRecus){
+        function documentEditor(clientRecus, productsRecus, etatInitial){
             return{
                 clients : clientRecus,
-                products : productsRecus, // Liste des produits reçue du contrôleur
-                template: 'classic',
-                selectedClient:'',
-                dateEmission:'',
-                dateEcheance:'',
-                notes:'',
-                remiseGlobale: 0,
-                items: [
-                    { product_id: '', description: 'Service initial', quantite: 1, prix: 0, tva: 20, remise: 20 }
-                ],
+                products : productsRecus,
+                template: etatInitial.template,
+                selectedClient: etatInitial.selectedClient,
+                dateEmission: etatInitial.dateEmission,
+                dateEcheance: etatInitial.dateEcheance,
+                notes: etatInitial.notes,
+                remiseGlobale: etatInitial.remiseGlobale,
+                items: etatInitial.items,
                 logoPreview: null,
                 dragover: false,
 

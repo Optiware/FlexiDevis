@@ -3,9 +3,12 @@
 namespace App\Http\Controllers;
 
 use App\Models\Client;
-use Illuminate\Http\Request;
-use Illuminate\View\View;
 use Illuminate\Http\RedirectResponse;
+use Illuminate\Http\Request;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Validator;
+use Illuminate\Validation\ValidationException;
+use Illuminate\View\View;
 
 class ClientController extends Controller
 {
@@ -22,40 +25,24 @@ class ClientController extends Controller
 
     public function store(Request $request): RedirectResponse
     {
-        $request->validate([
-            'nom' => 'required_without:raison_sociale|nullable|string|max:255',
-            'raison_sociale' => 'nullable|string|max:255',
-            'email' => 'nullable|email|max:255',
+        $donnees = $request->validate($this->reglesClient());
+
+        Client::create([
+            'id_utilisateur' => auth()->id(),
+            ...$donnees,
         ]);
-
-        $client = new Client();
-        $client->id_utilisateur = auth()->id();
-
-        $client->nom = $request->input('nom');
-        $client->prenom = $request->input('prenom');
-        $client->raison_sociale = $request->input('raison_sociale');
-        $client->adresse = $request->input('adresse');
-        $client->code_postal = $request->input('code_postal');
-        $client->ville = $request->input('ville');
-        $client->siret = $request->input('siret');
-        $client->email = $request->input('email');
-        $client->telephone = $request->input('telephone');
-
-        $client->save();
 
         return redirect()->route('clients.index')->with('success', 'Client créé avec succès.');
     }
 
-    // --- MISE À JOUR ICI ---
     public function show(string $id): View
     {
         $client = Client::where('id_client', $id)
             ->where('id_utilisateur', auth()->id())
-            ->with(['documents' => function($query) {
+            ->with(['documents' => function ($query) {
                 $query->orderBy('created_at', 'desc');
             }])
             ->firstOrFail();
-
 
         $totalAchat = $client->documents
             ->where('type_document', 'Facture')
@@ -64,7 +51,6 @@ class ClientController extends Controller
 
         return view('clients.show', compact('client', 'totalAchat'));
     }
-    // -----------------------
 
     public function edit(string $id): View
     {
@@ -81,23 +67,8 @@ class ClientController extends Controller
             ->where('id_utilisateur', auth()->id())
             ->firstOrFail();
 
-        $request->validate([
-            'nom' => 'required_without:raison_sociale|nullable|string|max:255',
-            'raison_sociale' => 'nullable|string|max:255',
-            'email' => 'nullable|email|max:255',
-        ]);
-
-        $client->nom = $request->input('nom');
-        $client->prenom = $request->input('prenom');
-        $client->raison_sociale = $request->input('raison_sociale');
-        $client->adresse = $request->input('adresse');
-        $client->code_postal = $request->input('code_postal');
-        $client->ville = $request->input('ville');
-        $client->siret = $request->input('siret');
-        $client->email = $request->input('email');
-        $client->telephone = $request->input('telephone');
-
-        $client->save();
+        $donnees = $request->validate($this->reglesClient());
+        $client->update($donnees);
 
         return redirect()->route('clients.index')->with('success', 'Client mis à jour.');
     }
@@ -120,45 +91,88 @@ class ClientController extends Controller
         return redirect()->route('clients.index')->with('success', 'Client supprimé avec succès.');
     }
 
-    public function import(Request $request)
+    public function import(Request $request): RedirectResponse
     {
         $request->validate([
             'csv_file' => 'required|file|mimes:csv,txt|max:2048',
         ]);
 
         $file = $request->file('csv_file');
+        $handle = fopen($file->getPathname(), 'r');
+        if ($handle === false) {
+            return back()->withErrors(['csv_file' => 'Impossible de lire le fichier CSV.']);
+        }
 
-        if (($handle = fopen($file->getPathname(), 'r')) !== false) {
-            fgetcsv($handle, 1000, ';'); // Skip header
+        try {
+            DB::transaction(function () use ($handle) {
+                fgetcsv($handle, 0, ';'); // En-tête
+                $numeroLigne = 1;
 
-            while (($data = fgetcsv($handle, 1000, ';')) !== false) {
-                if (empty($data[0]) && empty($data[2])) continue;
-
-                $clientData = [
-                    'id_utilisateur' => auth()->id(),
-                    'nom'            => $data[0] ?? null,
-                    'prenom'         => $data[1] ?? null,
-                    'raison_sociale' => $data[2] ?? null,
-                    'email'          => $data[3] ?? null,
-                    'telephone'      => $data[4] ?? null,
-                    'adresse'        => $data[5] ?? null,
-                    'code_postal'    => $data[6] ?? null,
-                    'ville'          => $data[7] ?? null,
-                    'siret'          => $data[8] ?? null,
-                ];
-
-                if (!empty($data[3])) {
-                    Client::updateOrCreate(
-                        ['email' => $data[3], 'id_utilisateur' => auth()->id()],
-                        $clientData
+                while (($data = fgetcsv($handle, 0, ';')) !== false) {
+                    $numeroLigne++;
+                    $valeurs = array_map(
+                        fn ($v) => ($v = trim((string) $v)) === '' ? null : $v,
+                        $data
                     );
-                } else {
-                    Client::create($clientData);
+
+                    if (empty($valeurs[0]) && empty($valeurs[2])) {
+                        continue;
+                    }
+
+                    $clientData = [
+                        'nom'            => $valeurs[0] ?? null,
+                        'prenom'         => $valeurs[1] ?? null,
+                        'raison_sociale' => $valeurs[2] ?? null,
+                        'email'          => $valeurs[3] ?? null,
+                        'telephone'      => $valeurs[4] ?? null,
+                        'adresse'        => $valeurs[5] ?? null,
+                        'code_postal'    => $valeurs[6] ?? null,
+                        'ville'          => $valeurs[7] ?? null,
+                        'siret'          => $valeurs[8] ?? null,
+                    ];
+
+                    $validateur = Validator::make($clientData, $this->reglesClient());
+                    if ($validateur->fails()) {
+                        throw ValidationException::withMessages([
+                            'csv_file' => "Ligne {$numeroLigne} invalide : " . $validateur->errors()->first(),
+                        ]);
+                    }
+
+                    $donneesValides = [
+                        'id_utilisateur' => auth()->id(),
+                        ...$validateur->validated(),
+                    ];
+
+                    if (! empty($donneesValides['email'])) {
+                        Client::updateOrCreate(
+                            ['email' => $donneesValides['email'], 'id_utilisateur' => auth()->id()],
+                            $donneesValides
+                        );
+                    } else {
+                        Client::create($donneesValides);
+                    }
                 }
-            }
+            });
+        } finally {
             fclose($handle);
         }
 
         return back()->with('success', 'Clients importés avec succès !');
+    }
+
+    /** Règles alignées sur les longueurs SQL de la table clients. */
+    private function reglesClient(): array
+    {
+        return [
+            'nom'            => 'required_without:raison_sociale|nullable|string|max:255',
+            'prenom'         => 'nullable|string|max:255',
+            'raison_sociale' => 'nullable|string|max:255',
+            'adresse'        => 'nullable|string|max:1000',
+            'code_postal'    => 'nullable|string|max:10',
+            'ville'          => 'nullable|string|max:255',
+            'siret'          => 'nullable|string|max:20',
+            'email'          => 'nullable|email|max:255',
+            'telephone'      => 'nullable|string|max:20',
+        ];
     }
 }

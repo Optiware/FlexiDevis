@@ -160,3 +160,92 @@ it('charge les données de démonstration sans doublon', function () {
     $document = $alexis->documents()->where('remise_globale', '>', 0)->sole();
     expect((float) $document->total_ht + (float) $document->total_tva)->toBe((float) $document->total_ttc);
 });
+
+it('génère un PDF propre sans boutons web avec le thème modern et un logo', function () {
+    Storage::fake('public');
+    $this->user->update(['raison_sociale' => 'Atelier Martin']);
+
+    $this->actingAs($this->user)->post(route('documents.store'), devis($this->client, [
+        'design_template' => 'modern',
+        'logo' => UploadedFile::fake()->createWithContent('logo.png', base64_decode(
+            'iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAIAAAD91JpzAAAAEUlEQVR4nGP4z8DwnwGMgRQAH+4D/dJQfRoAAAAASUVORK5CYII='
+        )),
+    ]));
+
+    $document = Document::with(['lignes', 'client', 'user'])->sole();
+    $html = view('pdf.document', compact('document'))->render();
+
+    expect($html)
+        ->toContain('Atelier Martin')
+        ->toContain('Dupont SARL')
+        ->not->toContain('window.print()')
+        ->and(substr_count($html, 'D-2026-0001'))->toBe(2); // <title> + en-tête unique
+
+    // Le logo PNG n'est dessiné que si GD est là ; le PDF doit sortir dans les deux cas.
+    expect(str_contains($html, 'data:image/png;base64,'))->toBe(extension_loaded('gd'));
+
+    $this->get(route('documents.download', $document->id_document))
+        ->assertOk()
+        ->assertHeader('content-type', 'application/pdf');
+});
+
+it('affiche le champ description sur la création de devis et génère un lien client valide', function () {
+    $this->user->update(['raison_sociale' => 'Plomberie Bernard', 'ville' => 'Nantes']);
+
+    $this->actingAs($this->user)
+        ->get(route('clients.show', $this->client->id_client))
+        ->assertOk()
+        ->assertSee(route('documents.create', ['type' => 'Devis', 'client_id' => $this->client->id_client]))
+        ->assertDontSee('?type=Devis?client_id=');
+
+    $this->actingAs($this->user)
+        ->get(route('documents.create'))
+        ->assertOk()
+        ->assertSee('Description de la prestation')
+        ->assertSee('Plomberie Bernard')
+        ->assertDontSee('12 Avenue du Code');
+});
+
+it('affiche les erreurs et conserve les lignes saisies quand la validation échoue', function () {
+    $this->actingAs($this->user)
+        ->from(route('documents.create'))
+        ->followingRedirects()
+        ->post(route('documents.store'), devis($this->client, [
+            'date_emission' => '2026-11-24',
+            'date_echeance' => '2026-11-01', // Antérieure à date_emission -> erreur 422
+            'notes' => 'Acompte 30 % à la commande',
+            'lignes' => [
+                ['description' => 'Pose de parquet flottant', 'quantite' => 2, 'prix_unitaire' => 380, 'tva' => 10, 'remise_percent' => 0],
+            ],
+        ]))
+        ->assertOk()
+        ->assertSee('Veuillez corriger les erreurs suivantes')
+        ->assertSee('Pose de parquet flottant')
+        ->assertSee('Acompte 30 %');
+});
+
+it('pagine la liste des documents par 15 et expose des libellés accessibles par numéro', function () {
+    for ($i = 1; $i <= 20; $i++) {
+        Document::create([
+            'id_client' => $this->client->id_client,
+            'id_utilisateur' => $this->user->getKey(),
+            'type_document' => 'Devis',
+            'numero' => sprintf('D-2026-%04d', $i),
+            'date_emission' => '2026-11-24',
+            'statut' => 'Brouillon',
+            'total_ht' => 100,
+            'total_tva' => 20,
+            'total_ttc' => 120,
+        ]);
+    }
+
+    $reponse = $this->actingAs($this->user)
+        ->get(route('documents.index', ['client_id' => $this->client->id_client]))
+        ->assertOk()
+        ->assertSee('Télécharger le PDF de D-2026-0001');
+
+    $paginateur = $reponse->viewData('documents');
+    expect($paginateur)->toHaveCount(15)
+        ->and($paginateur->total())->toBe(20)
+        ->and($paginateur->url(2))->toContain('client_id=' . $this->client->id_client);
+});
